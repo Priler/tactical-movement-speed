@@ -1,0 +1,247 @@
+-- ### Priler's Weapon State Based Movement Speed v1.0
+
+-- cache globals
+local math_min = math.min
+local math_max = math.max
+
+-- state constants
+local STATE_DRAWN = 1
+local STATE_LOWERED = 2
+local STATE_HIDDEN = 3
+
+local state_names = {
+	[STATE_DRAWN] = "DRAWN",
+	[STATE_LOWERED] = "LOWERED",
+	[STATE_HIDDEN] = "HIDDEN"
+}
+
+-- cached state
+local base_speeds = nil
+local current_state = nil
+local is_weapon_lowered = false
+local last_active_item = nil
+
+-- cached MCM settings
+local cached_mult = {
+	[STATE_DRAWN] = 1.0,
+	[STATE_LOWERED] = 1.05,
+	[STATE_HIDDEN] = 1.10
+}
+local cached_debug = false
+local cached_force_standalone = false
+
+-- speed.script compatibility for GGGF (Gottas Grok Go Fast)
+local use_speed_script = false
+local SPEED_KEY = "prilers_weapon_speed"
+
+-- pre-compute soms stuff *bip-bup*
+local computed_speeds = { run = 1, runback = 1, sprint = 1 }
+
+-- throttle: only check active_item every N frames
+local frame_counter = 0
+local CHECK_INTERVAL = 30 -- check every 30 frames
+
+
+local function load_mcm_settings()
+	cached_mult[STATE_DRAWN] = weapon_speed_mcm.get_config("mult_drawn") or 1.0
+	cached_mult[STATE_LOWERED] = weapon_speed_mcm.get_config("mult_lowered") or 1.05
+	cached_mult[STATE_HIDDEN] = weapon_speed_mcm.get_config("mult_hidden") or 1.10
+	cached_debug = weapon_speed_mcm.get_config("debug")
+	cached_force_standalone = weapon_speed_mcm.get_config("force_standalone")
+end
+
+local function compute_speeds_for_state(state)
+	if not base_speeds then return end
+	
+	local mult = cached_mult[state]
+	computed_speeds.run = math_min(math_max(base_speeds.run * mult, 0.1), 10)
+	computed_speeds.runback = math_min(math_max(base_speeds.runback * mult, 0.1), 10)
+	computed_speeds.sprint = math_min(math_max(base_speeds.sprint * mult, 0.1), 10)
+end
+
+local function apply_speed_standalone()
+	if not base_speeds then return end
+	local actor = db.actor
+	if not actor then return end
+	
+	actor:set_actor_run_coef(computed_speeds.run)
+	actor:set_actor_runback_coef(computed_speeds.runback)
+	actor:set_actor_sprint_koef(computed_speeds.sprint)
+end
+
+local function apply_speed_via_script(mult)
+	speed.add_speed(SPEED_KEY, mult, false, true)  -- run
+	speed.add_speed(SPEED_KEY, mult, true, true)   -- sprint
+end
+
+local function apply_speed_for_state(state)
+	if use_speed_script then
+		apply_speed_via_script(cached_mult[state])
+	else
+		compute_speeds_for_state(state)
+		apply_speed_standalone()
+	end
+end
+
+local function get_weapon_state_from_item(item)
+	if not item then
+		return STATE_HIDDEN
+	end
+	
+	if not IsWeapon(item) then
+		return STATE_HIDDEN
+	end
+	
+	if is_weapon_lowered then
+		return STATE_LOWERED
+	end
+	
+	return STATE_DRAWN
+end
+
+local function set_state(new_state)
+	if new_state == current_state then return end
+	
+	local old_state = current_state
+	current_state = new_state
+	apply_speed_for_state(new_state)
+	
+	if cached_debug and db.actor then
+		local mult = cached_mult[new_state]
+		local mode = use_speed_script and "(speed.script)" or "(standalone)"
+		db.actor:give_game_news("WPN_SPEED", state_names[new_state] .. " x" .. mult .. " " .. mode, "ui_inGame2_PDA", 0, 2000)
+		printf("[WPN_SPEED] state=%s mult=%.2f %s", state_names[new_state], mult, mode)
+	end
+end
+
+local function check_weapon_state()
+	local actor = db.actor
+	if not actor then return end
+	
+	local item = actor:active_item()
+	local item_id = item and item:id() or nil
+	
+	-- early exit if item hasn't changed and we already have a state
+	if item_id == last_active_item and current_state ~= nil then
+		return
+	end
+	
+	last_active_item = item_id
+	local new_state = get_weapon_state_from_item(item)
+	set_state(new_state)
+end
+
+local function call_later(ms, fn)
+  local t = time_global() + ms
+  level.add_call(
+    function()
+      return time_global() >= t  -- if true, action runs once and the call is removed
+    end,
+    function()
+      fn()
+    end
+  )
+end
+
+
+
+-- ### CALLBACKS
+
+local function actor_on_first_update()
+	local actor = db.actor
+	if not actor then return end
+	
+	load_mcm_settings()
+	
+	-- detect speed.script availability (unless force_standalone is enabled)
+	local speed_available = speed and speed.add_speed and speed.remove_speed
+	use_speed_script = speed_available and not cached_force_standalone
+	
+	-- cache base speeds
+	base_speeds = {
+		run = actor:get_actor_run_coef(),
+		runback = actor:get_actor_runback_coef(),
+		sprint = actor:get_actor_sprint_koef()
+	}
+	
+	if cached_debug then
+		local mode = use_speed_script and "speed.script" or "standalone"
+		if speed_available and cached_force_standalone then
+			mode = "standalone (forced)"
+		end
+		printf("[WPN_SPEED] initialized in %s mode", mode)
+		printf("[WPN_SPEED] MCM values: drawn=%.2f lowered=%.2f hidden=%.2f", 
+			cached_mult[STATE_DRAWN], cached_mult[STATE_LOWERED], cached_mult[STATE_HIDDEN])
+		printf("[WPN_SPEED] base speeds: run=%.2f runback=%.2f sprint=%.2f", 
+			base_speeds.run, base_speeds.runback, base_speeds.sprint)
+	end
+	
+	-- we need to delay first state check to avoid race condition with speed.script initialization
+	-- speed.script's actor_on_first_update may run after ours and overwrite base speeds
+	if use_speed_script then
+		call_later(150, check_weapon_state)
+	else
+		check_weapon_state()
+	end
+end
+
+function actor_on_update()
+	-- throttle: only check every CHECK_INTERVAL frames
+	frame_counter = frame_counter + 1
+	if frame_counter < CHECK_INTERVAL then
+		return
+	end
+	frame_counter = 0
+	
+	check_weapon_state()
+end
+
+local function on_weapon_lowered()
+	is_weapon_lowered = true
+	if current_state == STATE_DRAWN then
+		set_state(STATE_LOWERED)
+	end
+end
+
+local function on_weapon_raised()
+	is_weapon_lowered = false
+	if current_state == STATE_LOWERED then
+		set_state(STATE_DRAWN)
+	end
+end
+
+local function on_option_change()
+	load_mcm_settings()
+	
+	-- re-detect mode in case force_standalone changed
+	local speed_available = speed and speed.add_speed and speed.remove_speed
+	use_speed_script = speed_available and not cached_force_standalone
+	
+	-- reapply with new multipliers
+	if current_state then
+		apply_speed_for_state(current_state)
+	end
+end
+
+local function on_game_load()
+	current_state = nil
+	base_speeds = nil
+	is_weapon_lowered = false
+
+	if speed and speed.remove_speed then
+		speed.remove_speed(SPEED_KEY)
+	end
+end
+
+
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("on_game_load", on_game_load)
+	RegisterScriptCallback("on_option_change", on_option_change)
+	
+	-- weapon state callbacks
+	RegisterScriptCallback("actor_on_weapon_lower", on_weapon_lowered)
+	RegisterScriptCallback("actor_on_weapon_raise", on_weapon_raised)
+end

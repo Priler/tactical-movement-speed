@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="windows-1251"?>
+
+<string_table>
+
+	<string id="ui_mcm_menu_weapon_speed">
+		<text>Weapon Speed</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_title">
+		<text>Weapon Speed</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_desc">
+		<text>Adjusts movement speed based on weapon state. Weapon drawn is the slowest, weapon hidden is the fastest.</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_mult_drawn">
+		<text>Weapon drawn</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_mult_drawn_desc">
+		<text>Speed multiplier when weapon is out and ready to fire.</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_mult_lowered">
+		<text>Weapon lowered</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_mult_lowered_desc">
+		<text>Speed multiplier when weapon is lowered (safe mode).</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_mult_hidden">
+		<text>Weapon hidden</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_mult_hidden_desc">
+		<text>Speed multiplier when weapon is put away (no weapon in hands).</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_force_standalone">
+		<text>Force standalone mode</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_force_standalone_desc">
+		<text>Ignore speed.script even if available. Enable this if you have compatibility issues with Gotta Go Fast or similar mods.</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_debug">
+		<text>Debug mode</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_debug_desc">
+		<text>Show on-screen notifications when weapon state changes.</text>
+	</string>
+
+</string_table>
