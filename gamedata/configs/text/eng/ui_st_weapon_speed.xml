@@ -3,22 +3,32 @@
 <string_table>
 
 	<string id="ui_mcm_menu_weapon_speed">
-		<text>Weapon Speed</text>
+		<text>Tactical Movement Speed</text>
 	</string>
 
 	<string id="ui_mcm_weapon_speed_title">
-		<text>Weapon Speed</text>
+		<text>Tactical Movement Speed</text>
 	</string>
 
 	<string id="ui_mcm_weapon_speed_desc">
-		<text>Adjusts movement speed based on weapon state. Weapon drawn is the slowest, weapon hidden is the fastest.</text>
+		<text>Adjusts movement speed based on weapon state and inventory weight.</text>
 	</string>
 
-	<string id="ui_mcm_weapon_speed_mult_drawn">
-		<text>Weapon drawn</text>
+	<!-- Section headers -->
+	<string id="ui_mcm_weapon_speed_states_title">
+		<text>Weapon States</text>
 	</string>
-	<string id="ui_mcm_weapon_speed_mult_drawn_desc">
-		<text>Speed multiplier when weapon is out and ready to fire.</text>
+
+	<string id="ui_mcm_weapon_speed_weight_title">
+		<text>Weight System</text>
+	</string>
+
+	<!-- Weapon state multipliers -->
+	<string id="ui_mcm_weapon_speed_mult_hidden">
+		<text>Weapon hidden</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_mult_hidden_desc">
+		<text>Speed multiplier when weapon is put away (fastest).</text>
 	</string>
 
 	<string id="ui_mcm_weapon_speed_mult_lowered">
@@ -28,13 +38,43 @@
 		<text>Speed multiplier when weapon is lowered (safe mode).</text>
 	</string>
 
-	<string id="ui_mcm_weapon_speed_mult_hidden">
-		<text>Weapon hidden</text>
+	<string id="ui_mcm_weapon_speed_mult_drawn">
+		<text>Weapon drawn</text>
 	</string>
-	<string id="ui_mcm_weapon_speed_mult_hidden_desc">
-		<text>Speed multiplier when weapon is put away (no weapon in hands).</text>
+	<string id="ui_mcm_weapon_speed_mult_drawn_desc">
+		<text>Speed multiplier when weapon is out and ready to fire.</text>
 	</string>
 
+	<string id="ui_mcm_weapon_speed_mult_ads">
+		<text>Aiming down sights</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_mult_ads_desc">
+		<text>Speed multiplier when aiming down sights (slowest).</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_mult_reloading">
+		<text>Reloading</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_mult_reloading_desc">
+		<text>Speed multiplier while reloading weapon.</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_reload_duration">
+		<text>Reload duration (ms)</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_reload_duration_desc">
+		<text>How long the reload speed penalty lasts in milliseconds.</text>
+	</string>
+
+	<!-- Weight system -->
+	<string id="ui_mcm_weapon_speed_enable_weight">
+		<text>Enable weight system</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_enable_weight_desc">
+		<text>Adjusts speed based on inventory weight. Disabled automatically if "Outfits Affects Movespeed" mod is detected.</text>
+	</string>
+
+	<!-- Advanced options -->
 	<string id="ui_mcm_weapon_speed_force_standalone">
 		<text>Force standalone mode</text>
 	</string>

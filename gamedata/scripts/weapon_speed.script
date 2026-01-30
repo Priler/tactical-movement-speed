@@ -1,95 +1,155 @@
--- ### Priler's Weapon State Based Movement Speed v1.0
+-- ### Priler's Tactical Movement Speed
 
 -- cache globals
 local math_min = math.min
 local math_max = math.max
 
--- state constants
-local STATE_DRAWN = 1
+-- ### STATE CONSTANTS
+
+local STATE_HIDDEN = 1
 local STATE_LOWERED = 2
-local STATE_HIDDEN = 3
+local STATE_DRAWN = 3
+local STATE_ADS = 4
+local STATE_RELOADING = 5
 
 local state_names = {
-	[STATE_DRAWN] = "DRAWN",
+	[STATE_HIDDEN] = "HIDDEN",
 	[STATE_LOWERED] = "LOWERED",
-	[STATE_HIDDEN] = "HIDDEN"
+	[STATE_DRAWN] = "DRAWN",
+	[STATE_ADS] = "ADS",
+	[STATE_RELOADING] = "RELOADING"
 }
 
--- cached state
+-- ### CACHED STATE
+
 local base_speeds = nil
 local current_state = nil
 local is_weapon_lowered = false
+local is_aiming = false
+local is_reloading = false
+local reload_end_time = 0
 local last_active_item = nil
 
 -- cached MCM settings
 local cached_mult = {
-	[STATE_DRAWN] = 1.0,
+	[STATE_HIDDEN] = 1.10,
 	[STATE_LOWERED] = 1.05,
-	[STATE_HIDDEN] = 1.10
+	[STATE_DRAWN] = 1.0,
+	[STATE_ADS] = 0.85,
+	[STATE_RELOADING] = 0.90
 }
 local cached_debug = false
 local cached_force_standalone = false
+local cached_enable_weight = true
 
--- speed.script compatibility for GGGF (Gottas Grok Go Fast)
+-- speed.script compatibility
 local use_speed_script = false
-local SPEED_KEY = "prilers_weapon_speed"
+local SPEED_KEY_WEAPON = "prilers_weapon_speed"
+local SPEED_KEY_WEIGHT = "prilers_weight_speed"
 
--- pre-compute soms stuff *bip-bup*
+-- outfit_speed_mcm detection
+local outfit_mod_detected = false
+
+-- pre-compute some stuff
 local computed_speeds = { run = 1, runback = 1, sprint = 1 }
 
--- throttle: only check active_item every N frames
+-- throttle
 local frame_counter = 0
-local CHECK_INTERVAL = 30 -- check every 30 frames
+local CHECK_INTERVAL = 30 -- frames
 
+-- weight system
+local last_weight_mult = 1.0
+local last_weight_check = 0
+local WEIGHT_CHECK_INTERVAL = 1000  -- ms
+
+-- encumbrance thresholds (similar to Arti's Outfit Affects Movespeed)
+local enc_table = {
+	1.08,  -- <25% - light
+	1.0,   -- 25-70% - normal
+	0.92,  -- 70-100% - heavy
+	0.84,  -- >100% - overloaded
+	-- exo variants
+	1.04,  -- <25% light (exo)
+	1.0,   -- 25-70% normal (exo)
+	0.96,  -- 70-100% heavy (exo)
+	0.92   -- >100% overloaded (exo)
+}
+
+
+-- ### MCM SETTINGS
 
 local function load_mcm_settings()
-	cached_mult[STATE_DRAWN] = weapon_speed_mcm.get_config("mult_drawn") or 1.0
-	cached_mult[STATE_LOWERED] = weapon_speed_mcm.get_config("mult_lowered") or 1.05
 	cached_mult[STATE_HIDDEN] = weapon_speed_mcm.get_config("mult_hidden") or 1.10
+	cached_mult[STATE_LOWERED] = weapon_speed_mcm.get_config("mult_lowered") or 1.05
+	cached_mult[STATE_DRAWN] = weapon_speed_mcm.get_config("mult_drawn") or 1.0
+	cached_mult[STATE_ADS] = weapon_speed_mcm.get_config("mult_ads") or 0.85
+	cached_mult[STATE_RELOADING] = weapon_speed_mcm.get_config("mult_reloading") or 0.90
 	cached_debug = weapon_speed_mcm.get_config("debug")
 	cached_force_standalone = weapon_speed_mcm.get_config("force_standalone")
+	cached_enable_weight = weapon_speed_mcm.get_config("enable_weight")
 end
 
-local function compute_speeds_for_state(state)
+
+-- ### SPEED APPLICATION
+
+local function compute_speeds_for_mult(mult)
 	if not base_speeds then return end
-	
-	local mult = cached_mult[state]
 	computed_speeds.run = math_min(math_max(base_speeds.run * mult, 0.1), 10)
 	computed_speeds.runback = math_min(math_max(base_speeds.runback * mult, 0.1), 10)
 	computed_speeds.sprint = math_min(math_max(base_speeds.sprint * mult, 0.1), 10)
 end
 
-local function apply_speed_standalone()
+local function apply_speed_standalone(mult)
 	if not base_speeds then return end
 	local actor = db.actor
 	if not actor then return end
 	
+	compute_speeds_for_mult(mult)
 	actor:set_actor_run_coef(computed_speeds.run)
 	actor:set_actor_runback_coef(computed_speeds.runback)
 	actor:set_actor_sprint_koef(computed_speeds.sprint)
 end
 
-local function apply_speed_via_script(mult)
-	speed.add_speed(SPEED_KEY, mult, false, true)  -- run
-	speed.add_speed(SPEED_KEY, mult, true, true)   -- sprint
-end
-
-local function apply_speed_for_state(state)
+local function apply_weapon_speed(mult)
 	if use_speed_script then
-		apply_speed_via_script(cached_mult[state])
+		speed.add_speed(SPEED_KEY_WEAPON, mult, false, true)
+		speed.add_speed(SPEED_KEY_WEAPON, mult, true, true)
 	else
-		compute_speeds_for_state(state)
-		apply_speed_standalone()
+		apply_speed_standalone(mult * last_weight_mult)
 	end
 end
 
+local function apply_weight_speed(mult)
+	if not cached_enable_weight then return end
+	if outfit_mod_detected then return end  -- let outfit mod handle weight
+	
+	last_weight_mult = mult
+	
+	if use_speed_script then
+		speed.add_speed(SPEED_KEY_WEIGHT, mult, false, true)
+	else
+		-- in standalone mode, reapply combined multiplier
+		if current_state then
+			apply_speed_standalone(cached_mult[current_state] * mult)
+		end
+	end
+end
+
+
+-- ### WEAPON STATE LOGIC
+
 local function get_weapon_state_from_item(item)
-	if not item then
+	-- priority: reloading > ads > lowered > drawn > hidden
+	if is_reloading then
+		return STATE_RELOADING
+	end
+	
+	if not item or not IsWeapon(item) then
 		return STATE_HIDDEN
 	end
 	
-	if not IsWeapon(item) then
-		return STATE_HIDDEN
+	if is_aiming then
+		return STATE_ADS
 	end
 	
 	if is_weapon_lowered then
@@ -102,15 +162,18 @@ end
 local function set_state(new_state)
 	if new_state == current_state then return end
 	
-	local old_state = current_state
 	current_state = new_state
-	apply_speed_for_state(new_state)
+	apply_weapon_speed(cached_mult[new_state])
 	
 	if cached_debug and db.actor then
 		local mult = cached_mult[new_state]
 		local mode = use_speed_script and "(speed.script)" or "(standalone)"
-		db.actor:give_game_news("WPN_SPEED", state_names[new_state] .. " x" .. mult .. " " .. mode, "ui_inGame2_PDA", 0, 2000)
-		printf("[WPN_SPEED] state=%s mult=%.2f %s", state_names[new_state], mult, mode)
+		local weight_info = ""
+		if cached_enable_weight and not outfit_mod_detected then
+			weight_info = string.format(" weight=%.2f", last_weight_mult)
+		end
+		db.actor:give_game_news("WPN_SPEED", state_names[new_state] .. " x" .. mult .. weight_info .. " " .. mode, "ui_inGame2_PDA", 0, 2000)
+		printf("[WPN_SPEED] state=%s mult=%.2f%s %s", state_names[new_state], mult, weight_info, mode)
 	end
 end
 
@@ -120,6 +183,13 @@ local function check_weapon_state()
 	
 	local item = actor:active_item()
 	local item_id = item and item:id() or nil
+	
+	-- always recheck if reloading or aiming (these override item check)
+	if is_reloading or is_aiming then
+		local new_state = get_weapon_state_from_item(item)
+		set_state(new_state)
+		return
+	end
 	
 	-- early exit if item hasn't changed and we already have a state
 	if item_id == last_active_item and current_state ~= nil then
@@ -131,18 +201,99 @@ local function check_weapon_state()
 	set_state(new_state)
 end
 
-local function call_later(ms, fn)
-  local t = time_global() + ms
-  level.add_call(
-    function()
-      return time_global() >= t  -- if true, action runs once and the call is removed
-    end,
-    function()
-      fn()
-    end
-  )
+
+-- ### WEIGHT/ENCUMBRANCE SYSTEM
+
+local function get_encumbrance_multiplier()
+	local actor = db.actor
+	if not actor then return 1.0 end
+	
+	local tot_weight = actor:get_total_weight()
+	local max_weight = actor:get_actor_max_weight()
+	
+	-- account for outfit/backpack/artifacts weight bonuses
+	local outfit = actor:item_in_slot(7)
+	local backpack = actor:item_in_slot(13)
+	
+	if outfit and outfit.get_additional_max_weight then
+		max_weight = max_weight + outfit:get_additional_max_weight()
+	end
+	if backpack and backpack.get_additional_max_weight then
+		max_weight = max_weight + backpack:get_additional_max_weight()
+	end
+	
+	-- belt artifacts
+	actor:iterate_belt(function(owner, obj)
+		local c_arty = obj:cast_Artefact()
+		if c_arty and c_arty.AdditionalInventoryWeight then
+			max_weight = max_weight + c_arty:AdditionalInventoryWeight()
+		end
+	end)
+	
+	-- boosters
+	local actor_cast = actor:cast_Actor()
+	if actor_cast and actor_cast.conditions then
+		actor_cast:conditions():BoosterForEach(function(booster_type, booster_time, booster_value)
+			if booster_type == 4 then  -- eBoostMaxWeight
+				max_weight = max_weight + booster_value
+			end
+		end)
+	end
+	
+	local ratio = tot_weight / max_weight
+	local state = 1
+	
+	if ratio < 0.25 then
+		state = 1
+	elseif ratio < 0.71 then
+		state = 2
+	elseif ratio < 1.0 then
+		state = 3
+	else
+		state = 4
+	end
+	
+	-- check for exoskeleton
+	if outfit and ini_sys and ini_sys.r_string_ex then
+		local repair_type = ini_sys:r_string_ex(outfit:section(), "repair_type")
+		if repair_type == "outfit_exo" then
+			state = state + 4
+		end
+	end
+	
+	return enc_table[state] or 1.0
 end
 
+local function check_weight()
+	if not cached_enable_weight then return end
+	if outfit_mod_detected then return end
+	
+	local tg = time_global()
+	if tg < last_weight_check + WEIGHT_CHECK_INTERVAL then
+		return
+	end
+	last_weight_check = tg
+	
+	local mult = get_encumbrance_multiplier()
+	if mult ~= last_weight_mult then
+		apply_weight_speed(mult)
+		
+		if cached_debug and db.actor then
+			printf("[WPN_SPEED] weight multiplier changed to %.2f", mult)
+		end
+	end
+end
+
+
+-- ### DELAYED CALL UTILITY
+
+local function call_later(ms, fn)
+	local t = time_global() + ms
+	level.add_call(
+		function() return time_global() >= t end,
+		function() fn() end
+	)
+end
 
 
 -- ### CALLBACKS
@@ -153,9 +304,12 @@ local function actor_on_first_update()
 	
 	load_mcm_settings()
 	
-	-- detect speed.script availability (unless force_standalone is enabled)
+	-- detect speed.script availability
 	local speed_available = speed and speed.add_speed and speed.remove_speed
 	use_speed_script = speed_available and not cached_force_standalone
+	
+	-- detect outfit_affects_movespeed mod
+	outfit_mod_detected = outfit_speed_mcm and outfit_speed_mcm.manage_encumbrance and true or false
 	
 	-- cache base speeds
 	base_speeds = {
@@ -170,35 +324,47 @@ local function actor_on_first_update()
 			mode = "standalone (forced)"
 		end
 		printf("[WPN_SPEED] initialized in %s mode", mode)
-		printf("[WPN_SPEED] MCM values: drawn=%.2f lowered=%.2f hidden=%.2f", 
-			cached_mult[STATE_DRAWN], cached_mult[STATE_LOWERED], cached_mult[STATE_HIDDEN])
+		printf("[WPN_SPEED] outfit_affects_movespeed detected: %s", outfit_mod_detected and "yes" or "no")
+		printf("[WPN_SPEED] MCM values: hidden=%.2f lowered=%.2f drawn=%.2f ads=%.2f reload=%.2f", 
+			cached_mult[STATE_HIDDEN], cached_mult[STATE_LOWERED], cached_mult[STATE_DRAWN],
+			cached_mult[STATE_ADS], cached_mult[STATE_RELOADING])
 		printf("[WPN_SPEED] base speeds: run=%.2f runback=%.2f sprint=%.2f", 
 			base_speeds.run, base_speeds.runback, base_speeds.sprint)
 	end
 	
-	-- we need to delay first state check to avoid race condition with speed.script initialization
-	-- speed.script's actor_on_first_update may run after ours and overwrite base speeds
+	-- delay first state check to avoid race condition with speed.script
 	if use_speed_script then
-		call_later(150, check_weapon_state)
+		call_later(150, function()
+			check_weapon_state()
+			check_weight()
+		end)
 	else
 		check_weapon_state()
+		check_weight()
 	end
 end
 
 function actor_on_update()
-	-- throttle: only check every CHECK_INTERVAL frames
 	frame_counter = frame_counter + 1
 	if frame_counter < CHECK_INTERVAL then
 		return
 	end
 	frame_counter = 0
 	
+	-- check if reload should end
+	if is_reloading and time_global() >= reload_end_time then
+		is_reloading = false
+		set_state(STATE_DRAWN)
+	end
+	
 	check_weapon_state()
+	check_weight()
 end
 
 local function on_weapon_lowered()
 	is_weapon_lowered = true
-	if current_state == STATE_DRAWN then
+	if current_state == STATE_DRAWN or current_state == STATE_ADS then
+		is_aiming = false  -- can't aim while lowered
 		set_state(STATE_LOWERED)
 	end
 end
@@ -210,29 +376,70 @@ local function on_weapon_raised()
 	end
 end
 
+local function on_weapon_zoom_in()
+	is_aiming = true
+	if current_state == STATE_DRAWN then
+		set_state(STATE_ADS)
+	end
+end
+
+local function on_weapon_zoom_out()
+	is_aiming = false
+	if current_state == STATE_ADS then
+		set_state(STATE_DRAWN)
+	end
+end
+
+local function on_weapon_reload(wpn)
+	if is_reloading then return end
+	
+	is_reloading = true
+	set_state(STATE_RELOADING)
+	
+	-- set when reload should end
+	local reload_time = weapon_speed_mcm.get_config("reload_duration") or 2500
+	reload_end_time = time_global() + reload_time
+end
+
 local function on_option_change()
 	load_mcm_settings()
 	
-	-- re-detect mode in case force_standalone changed
+	-- re-detect mode
 	local speed_available = speed and speed.add_speed and speed.remove_speed
 	use_speed_script = speed_available and not cached_force_standalone
 	
-	-- reapply with new multipliers
+	-- reapply
 	if current_state then
-		apply_speed_for_state(current_state)
+		apply_weapon_speed(cached_mult[current_state])
 	end
+	check_weight()
 end
 
 local function on_game_load()
 	current_state = nil
 	base_speeds = nil
 	is_weapon_lowered = false
-
+	is_aiming = false
+	is_reloading = false
+	reload_end_time = 0
+	last_weight_mult = 1.0
+	last_weight_check = 0
+	
 	if speed and speed.remove_speed then
-		speed.remove_speed(SPEED_KEY)
+		speed.remove_speed(SPEED_KEY_WEAPON)
+		speed.remove_speed(SPEED_KEY_WEIGHT)
 	end
 end
 
+-- item callbacks for weight updates
+local function on_item_change()
+	if not cached_enable_weight then return end
+	if outfit_mod_detected then return end
+	
+	-- force immediate weight check
+	last_weight_check = 0
+	check_weight()
+end
 
 
 function on_game_start()
@@ -244,4 +451,14 @@ function on_game_start()
 	-- weapon state callbacks
 	RegisterScriptCallback("actor_on_weapon_lower", on_weapon_lowered)
 	RegisterScriptCallback("actor_on_weapon_raise", on_weapon_raised)
+	RegisterScriptCallback("actor_on_weapon_zoom_in", on_weapon_zoom_in)
+	RegisterScriptCallback("actor_on_weapon_zoom_out", on_weapon_zoom_out)
+	RegisterScriptCallback("actor_on_weapon_reload", on_weapon_reload)
+	
+	-- weight change callbacks
+	RegisterScriptCallback("actor_item_to_ruck", on_item_change)
+	RegisterScriptCallback("actor_item_to_slot", on_item_change)
+	RegisterScriptCallback("actor_item_to_belt", on_item_change)
+	RegisterScriptCallback("actor_on_item_drop", on_item_change)
+	RegisterScriptCallback("actor_on_item_use", on_item_change)
 end
