@@ -6,6 +6,10 @@ local defaults = {
 	["mult_reloading"] = 0.90,
 	["reload_duration"] = 2500,
 	["enable_weight"] = true,
+	["enable_adrenaline"] = true,
+	["adrenaline_mult"] = 1.15,
+	["adrenaline_duration"] = 5000,
+	["adrenaline_leg_threshold"] = 0,
 	["debug"] = false,
 	["force_standalone"] = false,
 }
@@ -93,7 +97,7 @@ function on_mcm_load()
 			{
 				id = "reload_duration",
 				type = "track",
-				val = 0,
+				val = 2,
 				min = 1000,
 				max = 5000,
 				step = 100,
@@ -113,6 +117,48 @@ function on_mcm_load()
 				type = "check",
 				val = 1,
 				def = true
+			},
+			
+			-- [ Adrenaline System ]--
+			{ id = "divider_adrenaline", type = "line" },
+			{
+				id = "adrenaline_title",
+				type = "desc",
+				text = "ui_mcm_weapon_speed_adrenaline_title",
+				clr = { 255, 255, 215, 0 }
+			},
+			{
+				id = "enable_adrenaline",
+				type = "check",
+				val = 1,
+				def = true
+			},
+			{
+				id = "adrenaline_mult",
+				type = "track",
+				val = 2,
+				min = 1.0,
+				max = 1.5,
+				step = 0.01,
+				def = 1.15
+			},
+			{
+				id = "adrenaline_duration",
+				type = "track",
+				val = 2,
+				min = 1000,
+				max = 15000,
+				step = 500,
+				def = 5000
+			},
+			{
+				id = "adrenaline_leg_threshold",
+				type = "track",
+				val = 2,
+				min = 0,
+				max = 5,
+				step = 1,
+				def = 0
 			},
 			
 			-- [ Advanced ]--

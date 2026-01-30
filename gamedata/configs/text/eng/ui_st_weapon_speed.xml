@@ -23,6 +23,10 @@
 		<text>Weight System</text>
 	</string>
 
+	<string id="ui_mcm_weapon_speed_adrenaline_title">
+		<text>Adrenaline System</text>
+	</string>
+
 	<!-- Weapon state multipliers -->
 	<string id="ui_mcm_weapon_speed_mult_hidden">
 		<text>Weapon hidden</text>
@@ -72,6 +76,35 @@
 	</string>
 	<string id="ui_mcm_weapon_speed_enable_weight_desc">
 		<text>Adjusts speed based on inventory weight. Disabled automatically if "Outfits Affects Movespeed" mod is detected.</text>
+	</string>
+
+	<!-- Adrenaline system -->
+	<string id="ui_mcm_weapon_speed_enable_adrenaline">
+		<text>Enable adrenaline</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_enable_adrenaline_desc">
+		<text>Temporarily boosts movement speed when taking damage from enemies or mutants.</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_adrenaline_mult">
+		<text>Adrenaline speed boost</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_adrenaline_mult_desc">
+		<text>Speed multiplier during adrenaline rush. 1.15 = 15% faster.</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_adrenaline_duration">
+		<text>Adrenaline duration (ms)</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_adrenaline_duration_desc">
+		<text>How long the adrenaline boost lasts in milliseconds. Timer refreshes on each hit.</text>
+	</string>
+
+	<string id="ui_mcm_weapon_speed_adrenaline_leg_threshold">
+		<text>Leg injury threshold</text>
+	</string>
+	<string id="ui_mcm_weapon_speed_adrenaline_leg_threshold_desc">
+		<text>Adrenaline is blocked when leg HP falls to or below this value. 0 = only when leg is broken (0 HP). Requires Body Health System mod.</text>
 	</string>
 
 	<!-- Advanced options -->

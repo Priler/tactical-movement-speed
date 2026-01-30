@@ -46,9 +46,13 @@ local cached_enable_weight = true
 local use_speed_script = false
 local SPEED_KEY_WEAPON = "prilers_weapon_speed"
 local SPEED_KEY_WEIGHT = "prilers_weight_speed"
+local SPEED_KEY_ADRENALINE = "prilers_adrenaline_speed"
 
 -- outfit_speed_mcm detection
 local outfit_mod_detected = false
+
+-- BHS detection
+local bhs_available = false
 
 -- pre-compute some stuff
 local computed_speeds = { run = 1, runback = 1, sprint = 1 }
@@ -75,6 +79,17 @@ local enc_table = {
 	0.92   -- >100% overloaded (exo)
 }
 
+-- ### ADRENALINE SYSTEM
+
+local cached_enable_adrenaline = true
+local cached_adrenaline_mult = 1.15
+local cached_adrenaline_duration = 5000
+local cached_adrenaline_leg_threshold = 0
+
+local adrenaline_active = false
+local adrenaline_end_time = 0
+local last_adrenaline_mult = 1.0
+
 
 -- ### MCM SETTINGS
 
@@ -87,10 +102,26 @@ local function load_mcm_settings()
 	cached_debug = weapon_speed_mcm.get_config("debug")
 	cached_force_standalone = weapon_speed_mcm.get_config("force_standalone")
 	cached_enable_weight = weapon_speed_mcm.get_config("enable_weight")
+	
+	-- adrenaline settings
+	cached_enable_adrenaline = weapon_speed_mcm.get_config("enable_adrenaline")
+	cached_adrenaline_mult = weapon_speed_mcm.get_config("adrenaline_mult") or 1.15
+	cached_adrenaline_duration = weapon_speed_mcm.get_config("adrenaline_duration") or 5000
+	cached_adrenaline_leg_threshold = weapon_speed_mcm.get_config("adrenaline_leg_threshold") or 0
 end
 
 
 -- ### SPEED APPLICATION
+
+local function get_combined_multiplier()
+	local mult = 1.0
+	if current_state then
+		mult = mult * cached_mult[current_state]
+	end
+	mult = mult * last_weight_mult
+	mult = mult * last_adrenaline_mult
+	return mult
+end
 
 local function compute_speeds_for_mult(mult)
 	if not base_speeds then return end
@@ -110,28 +141,59 @@ local function apply_speed_standalone(mult)
 	actor:set_actor_sprint_koef(computed_speeds.sprint)
 end
 
+local function apply_all_speeds()
+	local combined = get_combined_multiplier()
+	
+	if use_speed_script then
+		local weapon_mult = current_state and cached_mult[current_state] or 1.0
+		speed.add_speed(SPEED_KEY_WEAPON, weapon_mult, false, true)
+		speed.add_speed(SPEED_KEY_WEAPON, weapon_mult, true, true)
+		
+		if cached_enable_weight and not outfit_mod_detected then
+			speed.add_speed(SPEED_KEY_WEIGHT, last_weight_mult, false, true)
+		end
+		
+		if cached_enable_adrenaline then
+			speed.add_speed(SPEED_KEY_ADRENALINE, last_adrenaline_mult, false, true)
+			speed.add_speed(SPEED_KEY_ADRENALINE, last_adrenaline_mult, true, true)
+		end
+	else
+		apply_speed_standalone(combined)
+	end
+end
+
 local function apply_weapon_speed(mult)
 	if use_speed_script then
 		speed.add_speed(SPEED_KEY_WEAPON, mult, false, true)
 		speed.add_speed(SPEED_KEY_WEAPON, mult, true, true)
 	else
-		apply_speed_standalone(mult * last_weight_mult)
+		apply_speed_standalone(get_combined_multiplier())
 	end
 end
 
 local function apply_weight_speed(mult)
 	if not cached_enable_weight then return end
-	if outfit_mod_detected then return end  -- let outfit mod handle weight
+	if outfit_mod_detected then return end
 	
 	last_weight_mult = mult
 	
 	if use_speed_script then
 		speed.add_speed(SPEED_KEY_WEIGHT, mult, false, true)
 	else
-		-- in standalone mode, reapply combined multiplier
-		if current_state then
-			apply_speed_standalone(cached_mult[current_state] * mult)
-		end
+		apply_speed_standalone(get_combined_multiplier())
+	end
+end
+
+local function apply_adrenaline_speed(mult)
+	if not cached_enable_adrenaline then return end
+	
+	last_adrenaline_mult = mult
+	
+	if use_speed_script then
+		speed.add_speed(SPEED_KEY_ADRENALINE, mult, false, true)
+		speed.add_speed(SPEED_KEY_ADRENALINE, mult, true, true)
+	else
+		apply_speed_standalone(get_combined_multiplier())
 	end
 end
 
@@ -172,8 +234,12 @@ local function set_state(new_state)
 		if cached_enable_weight and not outfit_mod_detected then
 			weight_info = string.format(" weight=%.2f", last_weight_mult)
 		end
-		db.actor:give_game_news("WPN_SPEED", state_names[new_state] .. " x" .. mult .. weight_info .. " " .. mode, "ui_inGame2_PDA", 0, 2000)
-		printf("[WPN_SPEED] state=%s mult=%.2f%s %s", state_names[new_state], mult, weight_info, mode)
+		local adrenaline_info = ""
+		if cached_enable_adrenaline and adrenaline_active then
+			adrenaline_info = string.format(" adrenaline=%.2f", last_adrenaline_mult)
+		end
+		db.actor:give_game_news("WPN_SPEED", state_names[new_state] .. " x" .. mult .. weight_info .. adrenaline_info .. " " .. mode, "ui_inGame2_PDA", 0, 2000)
+		printf("[WPN_SPEED] state=%s mult=%.2f%s%s %s", state_names[new_state], mult, weight_info, adrenaline_info, mode)
 	end
 end
 
@@ -285,6 +351,118 @@ local function check_weight()
 end
 
 
+-- ### ADRENALINE SYSTEM
+
+local function has_leg_injury()
+	if not bhs_available then return false end
+	
+	local bhs = zzz_player_injuries
+	if not bhs or not bhs.health then return false end
+	
+	local left_leg = bhs.health.leftleg or 5
+	local right_leg = bhs.health.rightleg or 5
+	
+	-- check against threshold
+	if left_leg <= cached_adrenaline_leg_threshold then
+		return true
+	end
+	if right_leg <= cached_adrenaline_leg_threshold then
+		return true
+	end
+	
+	return false
+end
+
+local function trigger_adrenaline()
+	if not cached_enable_adrenaline then return end
+	
+	-- check for leg injuries (only if BHS is available)
+	if has_leg_injury() then
+		if cached_debug and db.actor then
+			printf("[WPN_SPEED] adrenaline blocked - leg injury detected")
+		end
+		return
+	end
+	
+	local tg = time_global()
+	local was_active = adrenaline_active
+	
+	adrenaline_active = true
+	adrenaline_end_time = tg + cached_adrenaline_duration
+	
+	if not was_active or last_adrenaline_mult ~= cached_adrenaline_mult then
+		apply_adrenaline_speed(cached_adrenaline_mult)
+		
+		if cached_debug and db.actor then
+			db.actor:give_game_news("WPN_SPEED", "ADRENALINE RUSH x" .. cached_adrenaline_mult, "ui_inGame2_PDA", 0, 1500)
+			printf("[WPN_SPEED] adrenaline triggered, duration=%dms mult=%.2f", cached_adrenaline_duration, cached_adrenaline_mult)
+		end
+	end
+end
+
+local function check_adrenaline()
+	if not cached_enable_adrenaline then return end
+	if not adrenaline_active then return end
+	
+	local tg = time_global()
+	
+	-- check if leg got injured while adrenaline is active
+	if has_leg_injury() then
+		adrenaline_active = false
+		adrenaline_end_time = 0
+		apply_adrenaline_speed(1.0)
+		
+		if cached_debug and db.actor then
+			db.actor:give_game_news("WPN_SPEED", "ADRENALINE LOST - leg injury", "ui_inGame2_PDA", 0, 1500)
+			printf("[WPN_SPEED] adrenaline cancelled due to leg injury")
+		end
+		return
+	end
+	
+	-- check if adrenaline expired
+	if tg >= adrenaline_end_time then
+		adrenaline_active = false
+		adrenaline_end_time = 0
+		apply_adrenaline_speed(1.0)
+		
+		if cached_debug and db.actor then
+			db.actor:give_game_news("WPN_SPEED", "ADRENALINE ENDED", "ui_inGame2_PDA", 0, 1500)
+			printf("[WPN_SPEED] adrenaline expired")
+		end
+	end
+end
+
+local function is_valid_combat_hit(shit, bone_id)
+	-- shit = hit object from callback
+	if not shit then return false end
+	
+	local attacker = shit.draftsman
+	if not attacker then return false end
+	
+	-- ignore self damage
+	if attacker:id() == AC_ID then return false end
+	
+	-- check if attacker is NPC or monster
+	local is_npc = IsStalker(attacker)
+	local is_monster = IsMonster(attacker)
+	
+	if not is_npc and not is_monster then
+		return false
+	end
+	
+	return true
+end
+
+local function actor_on_before_hit(shit, bone_id, flags)
+	if not cached_enable_adrenaline then return end
+	if not shit then return end
+	
+	if is_valid_combat_hit(shit, bone_id) then
+		trigger_adrenaline()
+	end
+end
+
+
 -- ### DELAYED CALL UTILITY
 
 local function call_later(ms, fn)
@@ -311,6 +489,9 @@ local function actor_on_first_update()
 	-- detect outfit_affects_movespeed mod
 	outfit_mod_detected = outfit_speed_mcm and outfit_speed_mcm.manage_encumbrance and true or false
 	
+	-- detect Body Health System
+	bhs_available = zzz_player_injuries and zzz_player_injuries.health and true or false
+	
 	-- cache base speeds
 	base_speeds = {
 		run = actor:get_actor_run_coef(),
@@ -325,9 +506,13 @@ local function actor_on_first_update()
 		end
 		printf("[WPN_SPEED] initialized in %s mode", mode)
 		printf("[WPN_SPEED] outfit_affects_movespeed detected: %s", outfit_mod_detected and "yes" or "no")
+		printf("[WPN_SPEED] Body Health System detected: %s", bhs_available and "yes" or "no")
 		printf("[WPN_SPEED] MCM values: hidden=%.2f lowered=%.2f drawn=%.2f ads=%.2f reload=%.2f", 
 			cached_mult[STATE_HIDDEN], cached_mult[STATE_LOWERED], cached_mult[STATE_DRAWN],
 			cached_mult[STATE_ADS], cached_mult[STATE_RELOADING])
+		printf("[WPN_SPEED] adrenaline: enabled=%s mult=%.2f duration=%dms leg_threshold=%d",
+			cached_enable_adrenaline and "yes" or "no", cached_adrenaline_mult, 
+			cached_adrenaline_duration, cached_adrenaline_leg_threshold)
 		printf("[WPN_SPEED] base speeds: run=%.2f runback=%.2f sprint=%.2f", 
 			base_speeds.run, base_speeds.runback, base_speeds.sprint)
 	end
@@ -359,6 +544,7 @@ function actor_on_update()
 	
 	check_weapon_state()
 	check_weight()
+	check_adrenaline()
 end
 
 local function on_weapon_lowered()
@@ -413,6 +599,11 @@ local function on_option_change()
 		apply_weapon_speed(cached_mult[current_state])
 	end
 	check_weight()
+	
+	-- reapply adrenaline if active
+	if adrenaline_active then
+		apply_adrenaline_speed(cached_adrenaline_mult)
+	end
 end
 
 local function on_game_load()
@@ -425,9 +616,15 @@ local function on_game_load()
 	last_weight_mult = 1.0
 	last_weight_check = 0
 	
+	-- reset adrenaline
+	adrenaline_active = false
+	adrenaline_end_time = 0
+	last_adrenaline_mult = 1.0
+	
 	if speed and speed.remove_speed then
 		speed.remove_speed(SPEED_KEY_WEAPON)
 		speed.remove_speed(SPEED_KEY_WEIGHT)
+		speed.remove_speed(SPEED_KEY_ADRENALINE)
 	end
 end
 
@@ -461,4 +658,7 @@ function on_game_start()
 	RegisterScriptCallback("actor_item_to_belt", on_item_change)
 	RegisterScriptCallback("actor_on_item_drop", on_item_change)
 	RegisterScriptCallback("actor_on_item_use", on_item_change)
+	
+	-- adrenaline callback
+	RegisterScriptCallback("actor_on_before_hit", actor_on_before_hit)
 end
